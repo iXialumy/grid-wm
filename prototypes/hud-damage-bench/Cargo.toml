@@ -1,0 +1,12 @@
+[package]
+name = "hud-damage-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Throwaway prototype for Wayfinder ticket #8 — excluded from the production workspace.
+
+[dependencies]
+cosmic-text = "0.12"
+smithay-client-toolkit = { version = "0.19", default-features = false, features = ["calloop"] }
+tiny-skia = "0.11"
