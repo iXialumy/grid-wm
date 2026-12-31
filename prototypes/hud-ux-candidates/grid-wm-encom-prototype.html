@@ -1,0 +1,904 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>grid-wm — ENCOM Console + Sliding Desktops Prototype</title>
+<style>
+  :root {
+    --void: #010306;
+    --glass: rgba(3, 10, 18, 0.88);
+    --core: #ebffff;
+    --cyan: #6ce8ff;
+    --cyan-dim: rgba(108, 232, 255, 0.34);
+    --amber-core: #fff4c8;
+    --amber: #ffaa2b;
+    --amber-dim: rgba(255, 170, 43, 0.4);
+    --text: #daf7fc;
+    --text-dim: rgba(186, 234, 245, 0.54);
+    --font-hud: "DIN Alternate", "Bahnschrift", "Eurostile", "Orbitron", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "Fira Code", "SFMono-Regular", ui-monospace, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--void);
+    color: var(--text);
+    font-family: var(--font-hud);
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* ── Viewport & Horizontal niri-style Sliding Track ── */
+  #viewport {
+    position: relative;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+    background-color: #010408;
+    background-image:
+      radial-gradient(rgba(108, 232, 255, 0.2) 1px, transparent 1px),
+      radial-gradient(ellipse at 50% 40%, rgba(36, 178, 224, 0.11) 0%, transparent 65%);
+    background-size: 24px 24px, 100% 100%;
+  }
+  .tron-horizon {
+    position: absolute; left: -10%; right: -10%; bottom: -8%; height: 32%;
+    background-image:
+      linear-gradient(rgba(108, 232, 255, 0.15) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(108, 232, 255, 0.17) 1px, transparent 1px);
+    background-size: 48px 26px;
+    transform: perspective(420px) rotateX(68deg);
+    transform-origin: bottom center;
+    mask-image: linear-gradient(to top, rgba(0,0,0,0.6), transparent 90%);
+    -webkit-mask-image: linear-gradient(to top, rgba(0,0,0,0.6), transparent 90%);
+    pointer-events: none;
+    opacity: 0.5;
+  }
+  .scanlines {
+    position: absolute; inset: 0; pointer-events: none; z-index: 2;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(108, 232, 255, 0.022) 0px,
+      rgba(108, 232, 255, 0.022) 1px,
+      transparent 1px, transparent 3px
+    );
+  }
+
+  /* ── Top Perimeter Slide Bar (hidden automatically on Fullscreen Desktop 03 unless hovered) ── */
+  #top-bar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    height: 36px;
+    padding: 0 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    background: rgba(1, 6, 12, 0.9);
+    border-bottom: 1px solid rgba(108, 232, 255, 0.38);
+    box-shadow: 0 0 16px rgba(108, 232, 255, 0.22);
+    z-index: 30;
+    transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  #top-bar.fs-peek {
+    transform: translateY(-30px);
+    opacity: 0.45;
+  }
+  #top-bar.fs-peek:hover {
+    transform: translateY(0);
+    opacity: 1;
+  }
+
+  /* ── Horizontal Sliding Track (<= 200 ms finite transition) ── */
+  #desktop-track {
+    position: absolute;
+    top: 36px; left: 0; bottom: 0;
+    width: 300vw;
+    display: flex;
+    transition: transform 190ms cubic-bezier(0.16, 1, 0.3, 1);
+    z-index: 5;
+  }
+  #desktop-track.fs-active {
+    top: 0;
+  }
+  .virtual-desktop {
+    position: relative;
+    width: 100vw;
+    height: 100%;
+    flex: 0 0 100vw;
+    padding: 12px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── Glow Helpers ── */
+  .glow {
+    color: var(--core);
+    text-shadow: 0 0 6px rgba(108, 232, 255, 0.85), 0 0 16px rgba(56, 199, 232, 0.4);
+  }
+  .glow-amb {
+    color: var(--amber-core);
+    text-shadow: 0 0 6px rgba(255, 170, 43, 0.9), 0 0 16px rgba(255, 140, 20, 0.45);
+  }
+
+  /* ── ENCOM Double-Bezel Outer Frame ── */
+  .encom-frame {
+    flex: 1;
+    border: 1.5px solid rgba(220, 252, 255, 0.86);
+    border-radius: 6px;
+    box-shadow: 0 0 16px rgba(108, 232, 255, 0.42), inset 0 0 18px rgba(108, 232, 255, 0.14);
+    padding: 5px;
+    display: flex;
+    min-height: 0;
+  }
+  .encom-frame-inner {
+    flex: 1;
+    border: 1px solid rgba(108, 232, 255, 0.34);
+    border-radius: 3px;
+    background: rgba(1, 5, 10, 0.78);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+    position: relative;
+  }
+
+  /* ── ENCOM Coded Divider ── */
+  .encom-div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--core);
+    border-bottom: 1px solid rgba(215, 252, 255, 0.72);
+    box-shadow: 0 1px 8px rgba(108, 232, 255, 0.42);
+    padding-bottom: 3px;
+    margin-bottom: 6px;
+  }
+  .encom-div .code {
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--cyan);
+  }
+
+  /* ── Double-Bezel Terminal / App Pane ── */
+  .pane {
+    position: relative;
+    background: var(--glass);
+    border: 1px solid var(--cyan-dim);
+    border-radius: 3px;
+    padding: 3px;
+    display: flex;
+    min-width: 0; min-height: 0;
+    transition: border-color 130ms ease, box-shadow 130ms ease;
+    cursor: pointer;
+  }
+  .pane-inner {
+    flex: 1;
+    border: 1px solid rgba(108, 232, 255, 0.24);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 0;
+  }
+  .pane.focused {
+    border-color: var(--core);
+    box-shadow: 0 0 16px rgba(108, 232, 255, 0.58), 0 0 3px rgba(235, 255, 255, 0.9), inset 0 0 16px rgba(108, 232, 255, 0.14);
+  }
+  .pane.focused > .pane-inner {
+    border-color: rgba(215, 252, 255, 0.85);
+  }
+  .pane.floating {
+    position: absolute;
+    z-index: 25;
+    background: rgba(2, 10, 18, 0.94);
+    backdrop-filter: blur(10px);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.78), 0 0 22px rgba(108, 232, 255, 0.65);
+  }
+  .pane-title {
+    height: 23px;
+    padding: 0 8px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
+    background: linear-gradient(90deg, rgba(108, 232, 255, 0.18), rgba(108, 232, 255, 0.05));
+    border-bottom: 1px solid var(--cyan-dim);
+    color: var(--text);
+    gap: 6px;
+  }
+  .pane.focused .pane-title {
+    background: linear-gradient(90deg, #e2ffff 0%, #98f0ff 58%, #56dbf7 100%);
+    color: #020a12;
+    box-shadow: 0 0 12px rgba(108, 232, 255, 0.75);
+  }
+  .pane.floating .pane-title { cursor: grab; }
+  .pane.floating .pane-title:active { cursor: grabbing; }
+
+  .title-actions {
+    display: flex; align-items: center; gap: 4px;
+  }
+  .mini-btn {
+    background: rgba(2, 10, 18, 0.35);
+    border: 1px solid currentColor;
+    color: inherit;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    padding: 1px 5px;
+    cursor: pointer;
+    opacity: 0.85;
+  }
+  .mini-btn:hover { opacity: 1; background: rgba(2, 10, 18, 0.65); color: var(--core); }
+
+  .pane-body {
+    flex: 1;
+    padding: 10px 12px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 1.54;
+    color: #daf7fc;
+    text-shadow: 0 0 5px rgba(108, 232, 255, 0.4);
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .pane-body::-webkit-scrollbar { width: 4px; }
+  .pane-body::-webkit-scrollbar-thumb { background: var(--cyan-dim); }
+  .pane-body .dim { color: rgba(162, 224, 238, 0.46); text-shadow: none; }
+  .pane-body .hi { color: var(--core); font-weight: 600; text-shadow: 0 0 8px rgba(108, 232, 255, 0.88); }
+  .pane-body .amb { color: var(--amber-core); font-weight: 600; text-shadow: 0 0 8px rgba(255, 170, 43, 0.9); }
+
+  .eshell-bar {
+    height: 19px;
+    padding: 0 10px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-family: var(--font-mono); font-size: 10px; font-weight: 700;
+    background: linear-gradient(90deg, #dcfeff 0%, #9ceeff 75%, #7ce2f7 100%);
+    color: #020b12;
+  }
+
+  /* ── HUD Buttons & Desktop Pills ── */
+  .hud-btn {
+    background: rgba(108, 232, 255, 0.08);
+    border: 1px solid rgba(108, 232, 255, 0.45);
+    color: var(--core);
+    font-family: var(--font-hud);
+    font-size: 10px; font-weight: 700;
+    letter-spacing: 0.1em; text-transform: uppercase;
+    padding: 4px 9px;
+    cursor: pointer;
+    transition: all 120ms ease;
+  }
+  .hud-btn:hover, .hud-btn.active {
+    background: var(--core);
+    color: #020b12;
+    box-shadow: 0 0 12px rgba(108, 232, 255, 0.85);
+  }
+  .hud-btn.amber {
+    border-color: var(--amber);
+    color: var(--amber-core);
+    background: rgba(255, 170, 43, 0.12);
+  }
+  .hud-btn.amber:hover {
+    background: var(--amber-core);
+    color: #1c0c00;
+    box-shadow: 0 0 14px rgba(255, 170, 43, 0.9);
+  }
+
+  .desk-pill {
+    padding: 3px 10px;
+    font-family: var(--font-mono);
+    font-size: 10px; font-weight: 700;
+    letter-spacing: 0.1em;
+    border: 1px solid rgba(108, 232, 255, 0.35);
+    color: var(--text-dim);
+    background: transparent;
+    cursor: pointer;
+  }
+  .desk-pill.active {
+    background: linear-gradient(180deg, #ebffff, #7cebff);
+    color: #020b12;
+    border-color: var(--core);
+    box-shadow: 0 0 12px rgba(108, 232, 255, 0.85);
+  }
+
+  /* ── SolarOS 5-Bar Glowing Amber Power Pod ── */
+  .solar-pod {
+    display: inline-flex; align-items: flex-end; gap: 4px;
+    padding: 5px 8px;
+    border: 1.5px solid rgba(215, 252, 255, 0.8);
+    border-radius: 5px;
+    background: rgba(8, 12, 16, 0.88);
+    box-shadow: 0 0 12px rgba(108, 232, 255, 0.38), inset 0 0 8px rgba(255, 170, 43, 0.2);
+    cursor: pointer;
+  }
+  .solar-pod:hover {
+    border-color: var(--amber-core);
+    box-shadow: 0 0 18px rgba(255, 170, 43, 0.8);
+  }
+  .solar-bar {
+    width: 9px; border-radius: 2px;
+    background: linear-gradient(180deg, #fff8d6 0%, #ffc457 55%, #ff8f14 100%);
+    box-shadow: 0 0 8px rgba(255, 170, 43, 0.9);
+  }
+
+  /* ── Optional Dillinger / SolarOS On-Screen Keyboard (OSK) ── */
+  #osk-drawer {
+    flex: 0 0 auto;
+    border-top: 1.5px solid rgba(215, 252, 255, 0.78);
+    background: rgba(2, 9, 16, 0.95);
+    box-shadow: 0 -4px 20px rgba(108, 232, 255, 0.28);
+    padding: 8px 14px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    animation: rezIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .osk-row {
+    display: flex;
+    justify-content: center;
+    gap: 5px;
+  }
+  .osk-key {
+    min-width: 38px;
+    height: 30px;
+    padding: 0 8px;
+    background: rgba(108, 232, 255, 0.08);
+    border: 1px solid rgba(210, 252, 255, 0.65);
+    border-radius: 3px;
+    color: var(--core);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 0 8px rgba(108, 232, 255, 0.22);
+    transition: all 80ms ease;
+  }
+  .osk-key:hover, .osk-key:active {
+    background: linear-gradient(180deg, #ebffff, #87eeff);
+    color: #020b12;
+    box-shadow: 0 0 14px rgba(108, 232, 255, 0.9);
+  }
+  .osk-key.wide { min-width: 72px; }
+  .osk-key.space { min-width: 240px; }
+  .osk-key.amb {
+    border-color: var(--amber);
+    color: var(--amber-core);
+  }
+
+  /* ── Fullscreen Game Desktop (Desktop 03) ── */
+  .game-canvas {
+    position: relative;
+    flex: 1;
+    border-radius: 4px;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 50% 44%, rgba(255, 136, 20, 0.22) 0%, rgba(16, 48, 72, 0.4) 38%, #02050a 78%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+  }
+  .game-grid-floor {
+    position: absolute; left: -20%; right: -20%; bottom: -10%; height: 48%;
+    background-image:
+      linear-gradient(rgba(255, 170, 43, 0.34) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(108, 232, 255, 0.32) 1px, transparent 1px);
+    background-size: 56px 28px;
+    transform: perspective(360px) rotateX(68deg);
+    transform-origin: bottom center;
+  }
+  .vrr-badge {
+    position: absolute; top: 18px; right: 20px;
+    padding: 5px 12px;
+    background: rgba(2, 10, 18, 0.82);
+    border: 1px solid var(--amber);
+    font-family: var(--font-mono); font-size: 11px;
+    color: var(--amber-core);
+    box-shadow: 0 0 14px rgba(255, 170, 43, 0.45);
+  }
+
+  /* ── Modals (SolarOS Amber Power + Launcher) ── */
+  .modal-backdrop {
+    position: fixed; inset: 0;
+    background: rgba(1, 5, 10, 0.65);
+    backdrop-filter: blur(10px);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 60;
+    animation: rezIn 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .solar-dialog {
+    width: 400px;
+    background: linear-gradient(180deg, rgba(255, 241, 186, 0.95) 0%, rgba(255, 206, 102, 0.92) 100%);
+    color: #211000;
+    border: 2px solid #fff8db;
+    box-shadow: 0 0 36px rgba(255, 175, 45, 0.88), inset 0 0 16px rgba(255, 255, 255, 0.55);
+  }
+  .solar-dialog-head {
+    background: rgba(45, 22, 0, 0.14);
+    border-bottom: 1px solid rgba(45, 22, 0, 0.25);
+    padding: 6px 12px;
+    display: flex; justify-content: space-between;
+    font-family: var(--font-mono); font-size: 10px; font-weight: 700; letter-spacing: 0.12em;
+  }
+  .solar-dialog-body {
+    padding: 20px 18px; text-align: center; font-family: var(--font-mono);
+  }
+  .solar-dialog-body h3 { font-size: 15px; margin-bottom: 14px; }
+  .solar-btn {
+    padding: 6px 12px; margin: 4px;
+    background: rgba(35, 16, 0, 0.12);
+    border: 1.5px solid rgba(35, 16, 0, 0.55);
+    color: #1f0d00; font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+    cursor: pointer;
+  }
+  .solar-btn:hover { background: #1f0d00; color: #fff4c8; }
+
+  /* ── Network Globe node chips ── */
+  .net-node {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 2px 5px;
+    font-family: var(--font-mono); font-size: 9.5px;
+    border-left: 2px solid transparent;
+    cursor: pointer;
+  }
+  .net-node.active {
+    background: rgba(108, 232, 255, 0.14);
+    border-left-color: var(--core);
+    color: var(--core);
+  }
+
+  @keyframes rezIn {
+    0% { opacity: 0.12; transform: scale(0.98); }
+    100% { opacity: 1; transform: scale(1); }
+  }
+</style>
+</head>
+<body>
+<div id="viewport">
+  <div class="tron-horizon"></div>
+  <div class="scanlines"></div>
+
+  <!-- Top Perimeter Bar -->
+  <header id="top-bar">
+    <div style="display:flex;align-items:center;gap:8px">
+      <span class="glow" style="font-size:12px;font-weight:800;letter-spacing:0.2em">GRID // OS</span>
+      <span style="color:var(--cyan-dim)">|</span>
+      <button class="desk-pill" data-desk="0" onclick="slideTo(0)">01:CONSOLE</button>
+      <button class="desk-pill" data-desk="1" onclick="slideTo(1)">02:WORKSPACE</button>
+      <button class="desk-pill" data-desk="2" onclick="slideTo(2)">03:GAME [FS]</button>
+      <span style="font-family:var(--font-mono);font-size:10px;color:var(--text-dim);margin-left:4px">(← / → to slide)</span>
+    </div>
+    <div style="display:flex;align-items:center;gap:7px">
+      <button class="hud-btn" onclick="spreadTerminal()">+ SPREAD TERMINAL</button>
+      <button class="hud-btn" onclick="spawnFloat()">+ FLOAT WINDOW</button>
+      <button class="hud-btn" id="osk-btn" onclick="toggleOSK()">[K] OSK</button>
+      <button class="hud-btn amber" onclick="openPower()">PWR</button>
+    </div>
+  </header>
+
+  <!-- Horizontal niri-style Sliding Track (3 Virtual Desktops) -->
+  <main id="desktop-track"></main>
+  <div id="modal-root"></div>
+</div>
+
+<script>
+const NET_ROUTES = [
+  { id: "de", label: "archlinux.org", loc: "DE • Frankfurt", kbps: "4.2 MB/s", x: 108, y: 42, color: "#ebffff" },
+  { id: "us", label: "github.com",    loc: "US • Virginia",  kbps: "1.8 MB/s", x: 46,  y: 48, color: "#6ce8ff" },
+  { id: "jp", label: "crates.io CDN", loc: "JP • Tokyo",     kbps: "640 KB/s", x: 158, y: 54, color: "#ffaa2b" },
+  { id: "nl", label: "cloudflare",    loc: "NL • Amsterdam", kbps: "310 KB/s", x: 98,  y: 38, color: "#6ce8ff" },
+];
+
+const state = {
+  desktop: 0, // 0 = Console, 1 = Workspace, 2 = Fullscreen Game
+  oskOpen: false,
+  selectedRoute: "us",
+  modal: null,
+  focusedId: "t1",
+  windows: [
+    {
+      id: "t1", desktop: 0, floating: false,
+      title: "ENCOM // ESHELL — /home/jonas/grid-wm",
+      status: "uuu:---F1  *grid-eshell*  WS-01  (DRM/KMS)",
+      input: "",
+      lines: [
+        `<span class="dim">/dev/dri/card0 -> AMD Radeon RX (GBM • 0% idle GPU)</span>`,
+        `<span class="hi">/home/jonas #</span> gridctl query state`,
+        `  DESKTOPS : <span class="hi">01:CONSOLE*</span> -> 02:WORKSPACE -> 03:GAME [FS]`,
+        `  HUD TICK : <span class="hi">0.103 ms p99</span> (2D vector globe • 0 WebGL)`,
+        `<span class="dim">Tip: Click "+ SPREAD TERMINAL", "+ FLOAT WINDOW", "[K] OSK" (type 'help'!), or press → to slide right.</span>`
+      ]
+    },
+    {
+      id: "t2", desktop: 0, floating: false,
+      title: "NVIM // crates/grid-compositor/src/slide.rs",
+      status: "NORMAL  slide.rs  [utf-8]",
+      input: "",
+      lines: [
+        `<span class="hi">pub fn</span> slide_desktop(&amp;mut self, dir: i32) {`,
+        `    self.target_x = (self.desktop + dir).clamp(0, max);`,
+        `    self.anim_ms = <span class="amb">190</span>; <span class="dim">// finite <=200ms -> 0 KMS/s at rest</span>`,
+        `}`
+      ]
+    },
+    {
+      id: "w3", desktop: 1, floating: false,
+      title: "DOCS // Desktop 02 — Unobstructed Workspace",
+      status: "WS-02  NO SIDE RAIL",
+      input: "",
+      lines: [
+        `<span class="hi">VIRTUAL DESKTOP 02 // WORKSPACE</span>`,
+        `──────────────────────────────────────────`,
+        `• Slide <span class="hi">←</span> to return to the ENCOM Console cockpit.`,
+        `• Slide <span class="hi">→</span> to enter Desktop 03 (Fullscreen Game).`,
+        `• Any window sent from Desktop 01 lands right here!`
+      ]
+    }
+  ]
+};
+
+function sparkSVG(vals, color = "#6ce8ff", w = 186, h = 24) {
+  const max = Math.max(...vals, 1);
+  const pts = vals.map((v, i) => `${((i / (vals.length - 1)) * w).toFixed(1)},${(h - 3 - (v / max) * (h - 6)).toFixed(1)}`).join(" ");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="display:block;overflow:visible">
+    <polygon points="0,${h} ${pts} ${w},${h}" fill="${color}" fill-opacity="0.14"/>
+    <polyline fill="none" stroke="#ebffff" stroke-width="1.4" points="${pts}" style="filter:drop-shadow(0 0 4px ${color})"/>
+  </svg>`;
+}
+
+/* ── Power-hygienic 2D Vector Orthographic Network Traffic Globe (SVG / tiny-skia equivalent) ── */
+function networkGlobeSVG() {
+  const origin = { x: 105, y: 40 }; // Europe/Vienna home node
+  const arcs = NET_ROUTES.map(r => {
+    const active = state.selectedRoute === r.id;
+    const mx = (origin.x + r.x) / 2;
+    const my = Math.min(origin.y, r.y) - 18;
+    return `
+      <path d="M ${origin.x} ${origin.y} Q ${mx} ${my} ${r.x} ${r.y}"
+        fill="none" stroke="${r.color}" stroke-width="${active ? 2 : 1.1}"
+        stroke-opacity="${active ? 1 : 0.55}"
+        stroke-dasharray="${active ? "none" : "3 2"}"
+        style="${active ? `filter:drop-shadow(0 0 5px ${r.color})` : ""}"/>
+      <circle cx="${r.x}" cy="${r.y}" r="${active ? 3.6 : 2.3}" fill="${r.color}" style="cursor:pointer" onclick="selectRoute('${r.id}')"/>
+    `;
+  }).join("");
+
+  return `<svg width="196" height="114" viewBox="0 0 200 116" style="display:block;margin:2px auto;overflow:visible">
+    <defs>
+      <radialGradient id="globe-bg" cx="50%" cy="45%" r="52%">
+        <stop offset="0%" stop-color="#0b2c40" stop-opacity="0.8"/>
+        <stop offset="100%" stop-color="#01060c" stop-opacity="0.95"/>
+      </radialGradient>
+      <clipPath id="globe-clip"><circle cx="100" cy="58" r="50"/></clipPath>
+    </defs>
+    <!-- Outer reticle ring -->
+    <circle cx="100" cy="58" r="54" fill="none" stroke="#6ce8ff" stroke-opacity="0.22" stroke-width="0.8" stroke-dasharray="4 4"/>
+    <circle cx="100" cy="58" r="50" fill="url(#globe-bg)" stroke="#dffeff" stroke-width="1.3" style="filter:drop-shadow(0 0 8px rgba(108,232,255,0.45))"/>
+    <!-- Graticule latitude/longitude curves (static 2D projection) -->
+    <g clip-path="url(#globe-clip)" fill="none" stroke="#6ce8ff" stroke-opacity="0.22" stroke-width="0.7">
+      <ellipse cx="100" cy="58" rx="50" ry="18"/>
+      <ellipse cx="100" cy="58" rx="50" ry="36"/>
+      <ellipse cx="100" cy="58" rx="22" ry="50"/>
+      <ellipse cx="100" cy="58" rx="39" ry="50"/>
+      <line x1="50" y1="58" x2="150" y2="58"/>
+      <line x1="100" y1="8" x2="100" y2="108"/>
+      <!-- Simplified vector continent silhouettes -->
+      <path d="M38 35 L58 32 L66 46 L54 62 L44 58 Z" fill="#6ce8ff" fill-opacity="0.18" stroke-opacity="0.45"/>
+      <path d="M56 64 L68 68 L64 92 L54 88 Z" fill="#6ce8ff" fill-opacity="0.16" stroke-opacity="0.4"/>
+      <path d="M88 30 L118 28 L124 46 L108 50 L92 48 Z" fill="#6ce8ff" fill-opacity="0.22" stroke-opacity="0.5"/>
+      <path d="M94 52 L116 54 L112 86 L98 82 Z" fill="#6ce8ff" fill-opacity="0.16" stroke-opacity="0.4"/>
+      <path d="M122 32 L156 36 L160 58 L136 64 L124 52 Z" fill="#6ce8ff" fill-opacity="0.18" stroke-opacity="0.45"/>
+    </g>
+    <!-- Live traffic arcs -->
+    ${arcs}
+    <!-- Local home node (Vienna) -->
+    <circle cx="${origin.x}" cy="${origin.y}" r="3.2" fill="#fff4c8" stroke="#ffaa2b" stroke-width="1.2"/>
+  </svg>`;
+}
+
+function renderPane(w) {
+  const otherDesk = w.desktop === 0 ? 1 : 0;
+  const focused = state.focusedId === w.id;
+  const style = w.floating ? `left:${w.x}px;top:${w.y}px;width:${w.w}px;height:${w.h}px;` : "";
+  return `
+    <div class="pane ${focused ? "focused" : ""} ${w.floating ? "floating" : ""}" style="${style}" data-win="${w.id}" onclick="focusWin('${w.id}')">
+      <div class="pane-inner">
+        <div class="pane-title" ${w.floating ? `onmousedown="startDrag(event,'${w.id}')"` : ""}>
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${w.floating ? "◇ FLOAT // " : ""}${w.title}</span>
+          <span class="title-actions" onclick="event.stopPropagation()">
+            <button class="mini-btn" title="Toggle floating/tiled" onclick="toggleFloat('${w.id}')">${w.floating ? "TILE" : "FLOAT"}</button>
+            <button class="mini-btn" title="Send to Desktop 0${otherDesk + 1}" onclick="sendWin('${w.id}',${otherDesk})">→0${otherDesk + 1}</button>
+            <button class="mini-btn" title="Close" onclick="closeWin('${w.id}')">✕</button>
+          </span>
+        </div>
+        <div class="pane-body">${w.lines.join("\n")}${w.input !== undefined ? `\n<span class="hi">/home/jonas #</span> ${w.input}<span class="hi">█</span>` : ""}</div>
+        ${w.status ? `<div class="eshell-bar"><span>${w.status}</span><span>WS-0${w.desktop + 1}</span></div>` : ""}
+      </div>
+    </div>
+  `;
+}
+
+function renderOSK() {
+  if (!state.oskOpen) return "";
+  const rows = [
+    ["1","2","3","4","5","6","7","8","9","0","-","BACK"],
+    ["Q","W","E","R","T","Y","U","I","O","P","/"],
+    ["A","S","D","F","G","H","J","K","L","ENTER"],
+    ["Z","X","C","V","B","N","M",".","SPACE","CLEAR"]
+  ];
+  return `<div id="osk-drawer">
+    ${rows.map(r => `<div class="osk-row">${r.map(k => {
+      const cls = k === "SPACE" ? "space" : (k === "ENTER" || k === "BACK" || k === "CLEAR") ? "wide" : "";
+      const amb = k === "ENTER" ? "amb" : "";
+      return `<button class="osk-key ${cls} ${amb}" onclick="oskPress('${k}')">${k}</button>`;
+    }).join("")}</div>`).join("")}
+  </div>`;
+}
+
+function render() {
+  const track = document.getElementById("desktop-track");
+  const topBar = document.getElementById("top-bar");
+  const isFS = state.desktop === 2;
+  topBar.classList.toggle("fs-peek", isFS);
+  track.classList.toggle("fs-active", isFS);
+  track.style.transform = `translateX(-${state.desktop * 100}vw)`;
+
+  document.querySelectorAll(".desk-pill").forEach(b => {
+    b.classList.toggle("active", Number(b.dataset.desk) === state.desktop);
+  });
+  document.getElementById("osk-btn").classList.toggle("active", state.oskOpen);
+
+  const d0Tiled = state.windows.filter(w => w.desktop === 0 && !w.floating);
+  const d0Float = state.windows.filter(w => w.desktop === 0 && w.floating);
+  const d1Tiled = state.windows.filter(w => w.desktop === 1 && !w.floating);
+  const d1Float = state.windows.filter(w => w.desktop === 1 && w.floating);
+
+  const gridCols0 = d0Tiled.length <= 1 ? "1fr" : d0Tiled.length === 2 ? "1.2fr 0.85fr" : "repeat(2, 1fr)";
+  const gridCols1 = d1Tiled.length <= 1 ? "1fr" : "repeat(2, 1fr)";
+
+  track.innerHTML = `
+    <!-- DESKTOP 01: ENCOM CONSOLE (Default Home with Pinned Left Widget Rail) -->
+    <section class="virtual-desktop">
+      <div class="encom-frame">
+        <div class="encom-frame-inner">
+          <div style="flex:1;display:grid;grid-template-columns:236px 1fr;gap:14px;padding:12px 14px;min-height:0">
+            <!-- Left Pinned Widget Rail (Resource Graphs + 2D Vector Network Traffic Globe) -->
+            <aside style="display:flex;flex-direction:column;justify-content:space-between;min-height:0;overflow:hidden;border-right:1px solid rgba(108,232,255,0.22);padding-right:12px">
+              <div style="display:flex;flex-direction:column;gap:10px">
+                <div>
+                  <div class="encom-div"><span>NET // TRAFFIC GLOBE</span><span class="code">1Hz SVG</span></div>
+                  ${networkGlobeSVG()}
+                  <div style="display:flex;flex-direction:column;gap:2px;margin-top:3px">
+                    ${NET_ROUTES.map(r => `
+                      <div class="net-node ${state.selectedRoute === r.id ? "active" : ""}" onclick="selectRoute('${r.id}')">
+                        <span>${r.label}</span>
+                        <span style="color:${r.color}">${r.kbps}</span>
+                      </div>
+                    `).join("")}
+                  </div>
+                </div>
+
+                <div>
+                  <div class="encom-div"><span>SYS // RESOURCES</span><span class="code">GRD | 014</span></div>
+                  <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:10px;margin-bottom:2px">
+                    <span>CPU <b class="glow">12%</b></span><span>GPU <b class="glow">0%</b></span><span>RAM <b class="glow">4.8G</b></span>
+                  </div>
+                  ${sparkSVG([11,14,12,17,15,10,12,13,11,12], "#6ce8ff", 206, 24)}
+                  <div style="display:flex;justify-content:space-between;font-family:var(--font-mono);font-size:9.5px;color:var(--text-dim);margin-top:6px;margin-bottom:2px">
+                    <span>THERMAL <b class="glow-amb">46°C</b></span><span>PWR 14.2W</span>
+                  </div>
+                  ${sparkSVG([42,43,45,46,45,46,47,46,45,46], "#ffaa2b", 206, 20)}
+                </div>
+              </div>
+
+              <!-- Operator ID + SolarOS 5-Bar Amber Power Pod -->
+              <div style="display:flex;align-items:center;justify-content:space-between;border-top:1px solid rgba(108,232,255,0.28);padding-top:8px">
+                <div style="font-family:var(--font-mono);font-size:9.5px">
+                  <div class="glow" style="font-weight:700;letter-spacing:0.1em">JONAS // CONSOLE</div>
+                  <div style="color:var(--text-dim)">IDLE: 0 KMS/S</div>
+                </div>
+                <div class="solar-pod" onclick="openPower()" title="SolarOS Power Controls">
+                  <div class="solar-bar" style="height:16px"></div>
+                  <div class="solar-bar" style="height:22px"></div>
+                  <div class="solar-bar" style="height:14px"></div>
+                  <div class="solar-bar" style="height:26px"></div>
+                  <div class="solar-bar" style="height:18px"></div>
+                </div>
+              </div>
+            </aside>
+
+            <!-- Spreadable Terminal Panes Area -->
+            <div style="display:grid;grid-template-columns:${gridCols0};gap:12px;min-height:0">
+              ${d0Tiled.length ? d0Tiled.map(renderPane).join("") : `<div style="display:flex;align-items:center;justify-content:center;color:var(--text-dim);font-family:var(--font-mono);font-size:12px">Desktop 01 empty — click "+ SPREAD TERMINAL" above.</div>`}
+            </div>
+          </div>
+
+          <!-- Optional Toggleable On-Screen Keyboard (Dillinger / SolarOS style) -->
+          ${renderOSK()}
+          <!-- Floating Windows on Desktop 01 -->
+          ${d0Float.map(renderPane).join("")}
+        </div>
+      </div>
+    </section>
+
+    <!-- DESKTOP 02: UNOBSTRUCTED WORKSPACE (Slide right ->) -->
+    <section class="virtual-desktop">
+      <div class="encom-frame">
+        <div class="encom-frame-inner" style="padding:12px 14px">
+          <div class="encom-div"><span>DESKTOP 02 // WORKSPACE (SLID RIGHT FROM CONSOLE)</span><span class="code">← 01 | 03 →</span></div>
+          <div style="flex:1;display:grid;grid-template-columns:${gridCols1};gap:12px;min-height:0">
+            ${d1Tiled.length ? d1Tiled.map(renderPane).join("") : `<div style="display:flex;align-items:center;justify-content:center;color:var(--text-dim);font-family:var(--font-mono);font-size:12px">Send a window here with "→02" or click "+ SPREAD TERMINAL".</div>`}
+          </div>
+          ${d1Float.map(renderPane).join("")}
+        </div>
+      </div>
+    </section>
+
+    <!-- DESKTOP 03: FULLSCREEN GAME / APP (100% Unobstructed, Opt-In VRR, HUD Suspended) -->
+    <section class="virtual-desktop" style="padding:0">
+      <div class="game-canvas">
+        <div class="game-grid-floor"></div>
+        <div class="vrr-badge">144 Hz VRR ACTIVE • HUD SUSPENDED (0% OVERHEAD)</div>
+        <div style="position:relative;z-index:5;text-align:center">
+          <div class="glow-amb" style="font-size:12px;letter-spacing:0.3em;margin-bottom:8px">FULLSCREEN APPLICATION // DESKTOP 03</div>
+          <div class="glow" style="font-size:38px;font-weight:800;letter-spacing:0.24em;margin-bottom:14px">LIGHTCYCLE // ARENA</div>
+          <div style="font-family:var(--font-mono);font-size:12px;color:var(--text-dim);margin-bottom:22px">
+            Direct scanout enabled • 0 HUD commits while fullscreen • Hover top edge or press ← to slide back
+          </div>
+          <button class="hud-btn active" onclick="slideTo(0)" style="padding:8px 18px;font-size:11px">← SLIDE BACK TO ENCOM CONSOLE</button>
+        </div>
+      </div>
+    </section>
+  `;
+
+  // Modal
+  document.getElementById("modal-root").innerHTML = state.modal === "power" ? `
+    <div class="modal-backdrop" onclick="closeModal()">
+      <div class="solar-dialog" onclick="event.stopPropagation()">
+        <div class="solar-dialog-head"><span>GRID-POWER // SOLAROS CONFIRM</span><span>ESC</span></div>
+        <div class="solar-dialog-body">
+          <h3>Aperture Clear? // Session Power</h3>
+          <div>
+            <button class="solar-btn" onclick="closeModal()">&lt; Lock &gt;</button>
+            <button class="solar-btn" onclick="closeModal()">&lt; Suspend &gt;</button>
+            <button class="solar-btn" onclick="closeModal()">&lt; Reboot &gt;</button>
+            <button class="solar-btn" onclick="closeModal()">&lt; Cancel &gt;</button>
+          </div>
+        </div>
+      </div>
+    </div>` : "";
+}
+
+/* ── Interactions ── */
+window.slideTo = idx => { state.desktop = Math.max(0, Math.min(2, idx)); render(); };
+window.selectRoute = id => { state.selectedRoute = id; render(); };
+window.focusWin = id => { state.focusedId = id; render(); };
+window.toggleOSK = () => { state.oskOpen = !state.oskOpen; render(); };
+window.openPower = () => { state.modal = "power"; render(); };
+window.closeModal = () => { state.modal = null; render(); };
+
+window.spreadTerminal = () => {
+  const desk = state.desktop === 2 ? 0 : state.desktop;
+  if (state.desktop === 2) state.desktop = 0;
+  const n = state.windows.length + 1;
+  const id = "t" + Date.now();
+  state.windows.push({
+    id, desktop: desk, floating: false,
+    title: `ENCOM // ESHELL #${n}`,
+    status: `uuu:---F${n}  *eshell*  WS-0${desk + 1}`,
+    input: "",
+    lines: [`<span class="hi">/home/jonas #</span> echo "Terminal #${n} spread on Desktop 0${desk + 1}"`]
+  });
+  state.focusedId = id;
+  render();
+};
+
+window.spawnFloat = () => {
+  const desk = state.desktop === 2 ? 0 : state.desktop;
+  if (state.desktop === 2) state.desktop = 0;
+  const n = state.windows.length + 1;
+  const id = "f" + Date.now();
+  state.windows.push({
+    id, desktop: desk, floating: true,
+    x: 280 + (n % 4) * 32, y: 70 + (n % 4) * 26, w: 390, h: 215,
+    title: `FLOATING TOOL #${n} (DRAG ME)`,
+    status: "",
+    input: "",
+    lines: [
+      `<span class="hi">Floating Phosphor Glass Window</span>`,
+      `• Drag titlebar to reposition anywhere`,
+      `• Click <span class="amb">→0${desk === 0 ? 2 : 1}</span> to send to another desktop`,
+      `• Click <span class="hi">TILE</span> to dock into the split layout`
+    ]
+  });
+  state.focusedId = id;
+  render();
+};
+
+window.toggleFloat = id => {
+  const w = state.windows.find(x => x.id === id);
+  if (!w) return;
+  w.floating = !w.floating;
+  if (w.floating && !w.w) { w.x = 290; w.y = 85; w.w = 400; w.h = 220; }
+  render();
+};
+
+window.sendWin = (id, targetDesk) => {
+  const w = state.windows.find(x => x.id === id);
+  if (!w) return;
+  w.desktop = targetDesk;
+  state.desktop = targetDesk;
+  state.focusedId = id;
+  render();
+};
+
+window.closeWin = id => {
+  state.windows = state.windows.filter(x => x.id !== id);
+  if (state.focusedId === id && state.windows[0]) state.focusedId = state.windows[0].id;
+  render();
+};
+
+/* ── Working On-Screen Keyboard -> types into focused terminal ── */
+window.oskPress = key => {
+  const w = state.windows.find(x => x.id === state.focusedId) || state.windows.find(x => x.desktop === state.desktop);
+  if (!w) return;
+  if (w.input === undefined) w.input = "";
+  if (key === "BACK") w.input = w.input.slice(0, -1);
+  else if (key === "CLEAR") { w.lines = []; w.input = ""; }
+  else if (key === "SPACE") w.input += " ";
+  else if (key === "ENTER") {
+    const cmd = w.input.trim().toLowerCase();
+    w.lines.push(`<span class="hi">/home/jonas #</span> ${w.input}`);
+    if (cmd === "help") w.lines.push(`  commands: <span class="hi">status</span>, <span class="hi">net</span>, <span class="hi">slide</span>, <span class="hi">clear</span>`);
+    else if (cmd === "status") w.lines.push(`  grid-wm: <span class="hi">0% GPU idle • 0.103ms HUD p99</span>`);
+    else if (cmd === "net") w.lines.push(`  active globe links: <span class="amb">DE 4.2MB/s • US 1.8MB/s • JP 640KB/s</span>`);
+    else if (cmd === "slide") { w.input = ""; slideTo((state.desktop + 1) % 3); return; }
+    else if (cmd === "clear") w.lines = [];
+    else if (cmd) w.lines.push(`  <span class="dim">executed '${cmd}' via OSK</span>`);
+    w.input = "";
+  } else {
+    w.input += key.toLowerCase();
+  }
+  render();
+};
+
+/* ── Dragging Floating Windows ── */
+let drag = null;
+window.startDrag = (e, id) => {
+  const w = state.windows.find(x => x.id === id);
+  if (!w || !w.floating) return;
+  state.focusedId = id;
+  drag = { id, startX: e.clientX, startY: e.clientY, origX: w.x, origY: w.y };
+};
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const w = state.windows.find(x => x.id === drag.id);
+  if (!w) return;
+  w.x = Math.max(8, drag.origX + (e.clientX - drag.startX));
+  w.y = Math.max(8, drag.origY + (e.clientY - drag.startY));
+  const el = document.querySelector(`[data-win="${w.id}"]`);
+  if (el) { el.style.left = w.x + "px"; el.style.top = w.y + "px"; }
+});
+window.addEventListener("mouseup", () => { drag = null; });
+
+/* ── Keyboard shortcuts (←/→ slide desktops, K toggles OSK, ESC closes modal) ── */
+window.addEventListener("keydown", e => {
+  if (e.key === "Escape") { state.modal = null; render(); return; }
+  if (e.key === "ArrowLeft") slideTo(state.desktop - 1);
+  else if (e.key === "ArrowRight") slideTo(state.desktop + 1);
+  else if (e.key.toLowerCase() === "k" && !e.metaKey && !e.ctrlKey) toggleOSK();
+});
+
+render();
+</script>
+</body>
+</html>
