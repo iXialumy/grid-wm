@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>grid-wm — UX & Spatial Prototype (#6)</title>
+<style>
+  /* Four structurally different desktop variants of grid-wm, switchable via ?variant=A|B|C|D */
+  :root {
+    --bg: #05080d;
+    --bg-panel: #080d15;
+    --bg-elev: rgba(9, 15, 24, 0.88);
+    --cyan: #aacfd1;
+    --cyan-bright: #d4f4f7;
+    --cyan-mid: rgba(170, 207, 209, 0.55);
+    --cyan-dim: rgba(170, 207, 209, 0.24);
+    --cyan-faint: rgba(170, 207, 209, 0.08);
+    --amber: #ff9f1c;
+    --amber-dim: rgba(255, 159, 28, 0.28);
+    --font-hud: "Liberation Sans Narrow", "Barlow Condensed", "DIN Condensed", "Arial Narrow", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "Liberation Mono", "Fira Code", ui-monospace, monospace;
+    --chamfer: 10px;
+    --border-w: 1px;
+    --blur-px: 0px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--cyan);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  /* Optional decorative backgrounds */
+  .ground-none { background: var(--bg); }
+  .ground-dots {
+    background-color: var(--bg);
+    background-image: radial-gradient(rgba(170, 207, 209, 0.16) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  .ground-grid {
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(rgba(170, 207, 209, 0.07) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(170, 207, 209, 0.07) 1px, transparent 1px);
+    background-size: 36px 36px;
+  }
+
+  .hud-font { font-family: var(--font-hud); letter-spacing: 0.08em; text-transform: uppercase; }
+
+  /* Chamfered panel primitive */
+  .chamfer {
+    clip-path: polygon(
+      0 0,
+      calc(100% - var(--chamfer)) 0,
+      100% var(--chamfer),
+      100% 100%,
+      var(--chamfer) 100%,
+      0 calc(100% - var(--chamfer))
+    );
+  }
+
+  .pane {
+    position: relative;
+    background: rgba(8, 13, 21, 0.92);
+    border: var(--border-w) solid var(--cyan-dim);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    transition: border-color 160ms ease, box-shadow 160ms ease, transform 180ms ease, opacity 180ms ease;
+    cursor: pointer;
+  }
+  .pane.focused {
+    border-color: var(--cyan);
+    box-shadow: inset 0 0 0 1px rgba(170, 207, 209, 0.25), 0 0 14px rgba(170, 207, 209, 0.10);
+  }
+  .pane.urgent {
+    border-color: var(--amber);
+    box-shadow: inset 0 0 0 1px rgba(255, 159, 28, 0.35), 0 0 16px rgba(255, 159, 28, 0.16);
+  }
+  .pane.rez-in {
+    animation: rezIn 180ms cubic-bezier(0.2, 0.9, 0.2, 1);
+  }
+  @keyframes rezIn {
+    from { opacity: 0.15; transform: scale(0.985); }
+    to { opacity: 1; transform: scale(1); }
+  }
+
+  /* Corner ticks */
+  .pane.ticks::before, .pane.ticks::after {
+    content: "";
+    position: absolute;
+    width: 8px; height: 8px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .pane.ticks::before {
+    top: 0; left: 0;
+    border-top: 2px solid var(--cyan);
+    border-left: 2px solid var(--cyan);
+  }
+  .pane.ticks::after {
+    bottom: 0; right: 0;
+    border-bottom: 2px solid var(--cyan);
+    border-right: 2px solid var(--cyan);
+  }
+  .pane.urgent.ticks::before, .pane.urgent.ticks::after { border-color: var(--amber); }
+
+  .pane-head {
+    height: 24px;
+    padding: 0 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--cyan-dim);
+    background: rgba(170, 207, 209, 0.04);
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .pane.focused .pane-head {
+    background: rgba(170, 207, 209, 0.11);
+    color: var(--cyan-bright);
+  }
+  .pane.urgent .pane-head {
+    background: rgba(255, 159, 28, 0.14);
+    color: var(--amber);
+    border-bottom-color: var(--amber-dim);
+  }
+  .pane-body {
+    flex: 1;
+    padding: 10px 12px;
+    overflow: auto;
+    line-height: 1.55;
+    color: rgba(170, 207, 209, 0.88);
+    font-size: 11.5px;
+  }
+  .dim { color: var(--cyan-mid); }
+  .amber { color: var(--amber); }
+  .bright { color: var(--cyan-bright); }
+
+  /* HUD buttons & pills */
+  .btn {
+    background: transparent;
+    color: var(--cyan);
+    border: 1px solid var(--cyan-dim);
+    padding: 3px 9px;
+    font-family: var(--font-hud);
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 120ms, border-color 120ms, color 120ms;
+  }
+  .btn:hover, .btn.active {
+    background: var(--cyan);
+    color: var(--bg);
+    border-color: var(--cyan);
+  }
+  .btn.amber-btn {
+    color: var(--amber);
+    border-color: var(--amber-dim);
+  }
+  .btn.amber-btn:hover, .btn.amber-btn.active {
+    background: var(--amber);
+    color: var(--bg);
+    border-color: var(--amber);
+  }
+
+  /* Top perimeter bar (Variant A) */
+  .top-bar {
+    height: 34px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--cyan-dim);
+    background: var(--bg-panel);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: relative;
+    z-index: 20;
+  }
+  .ws-strip { display: flex; gap: 4px; align-items: center; }
+  .ws-pill {
+    padding: 2px 8px;
+    border: 1px solid var(--cyan-dim);
+    font-family: var(--font-hud);
+    font-size: 11px;
+    cursor: pointer;
+    color: var(--cyan-mid);
+  }
+  .ws-pill.active {
+    background: var(--cyan);
+    color: var(--bg);
+    border-color: var(--cyan);
+    font-weight: 700;
+  }
+  .bar-metrics { display: flex; align-items: center; gap: 14px; font-size: 11px; }
+  .seg-bar { display: inline-flex; gap: 2px; vertical-align: middle; margin-left: 5px; }
+  .seg { width: 5px; height: 9px; background: var(--cyan-dim); }
+  .seg.on { background: var(--cyan); }
+  .seg.on.hot { background: var(--amber); }
+
+  /* Overlays */
+  .deck-overlay {
+    position: fixed;
+    top: 34px; left: 0; right: 0;
+    background: rgba(5, 8, 13, 0.88);
+    backdrop-filter: blur(var(--blur-px));
+    border-bottom: 1px solid var(--cyan);
+    padding: 16px 20px;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    animation: rezIn 160ms ease;
+  }
+  .deck-card {
+    border: 1px solid var(--cyan-dim);
+    background: rgba(8, 13, 21, 0.92);
+    padding: 10px 12px;
+  }
+  .deck-card h4 {
+    font-family: var(--font-hud);
+    font-size: 11px;
+    letter-spacing: 0.1em;
+    color: var(--cyan-bright);
+    border-bottom: 1px solid var(--cyan-dim);
+    padding-bottom: 4px;
+    margin-bottom: 8px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(3, 5, 9, 0.55);
+    backdrop-filter: blur(var(--blur-px));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 40;
+  }
+  .modal-box {
+    width: 460px;
+    border: 1px solid var(--cyan);
+    background: var(--bg-panel);
+    padding: 14px 16px;
+    animation: rezIn 140ms ease;
+  }
+  .modal-box.amber-modal { border-color: var(--amber); }
+
+  /* Variant B: Framed Cockpit */
+  .cockpit {
+    display: grid;
+    grid-template-columns: 224px 1fr;
+    height: 100vh;
+    width: 100vw;
+  }
+  .side-rail {
+    border-right: 1px solid var(--cyan-dim);
+    background: var(--bg-panel);
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow: auto;
+  }
+  .rail-block {
+    border: 1px solid var(--cyan-dim);
+    padding: 8px 9px;
+    background: rgba(170, 207, 209, 0.02);
+  }
+  .rail-title {
+    font-family: var(--font-hud);
+    font-size: 10.5px;
+    letter-spacing: 0.1em;
+    color: var(--cyan-mid);
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+
+  /* Variant D: Scrollable Ribbon */
+  .ribbon-track {
+    display: flex;
+    gap: 10px;
+    height: 100%;
+    overflow-x: auto;
+    scroll-behavior: smooth;
+    padding: 10px;
+    padding-bottom: 64px;
+  }
+  .ribbon-col {
+    flex: 0 0 46%;
+    min-width: 340px;
+    height: 100%;
+  }
+
+  /* Floating Prototype Switcher (per prototype/UI.md) */
+  .proto-switcher {
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 100;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #f4f7f8;
+    color: #0b1117;
+    padding: 6px 12px;
+    border-radius: 999px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.65);
+    font-family: system-ui, -apple-system, sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .proto-switcher button {
+    border: none;
+    background: #0b1117;
+    color: #f4f7f8;
+    width: 24px; height: 24px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .proto-switcher button:hover { background: #1e3a42; }
+  .proto-tag {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    background: #ff9f1c;
+    color: #05080d;
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+
+  #app { width: 100vw; height: 100vh; }
+</style>
+</head>
+<body class="ground-dots">
+<div id="app"></div>
+
+<div class="proto-switcher" id="switcher">
+  <span class="proto-tag">Prototype #6</span>
+  <button id="prevBtn" title="Previous variant (←)">←</button>
+  <span id="variantLabel">A</span>
+  <button id="nextBtn" title="Next variant (→)">→</button>
+</div>
+
+<script>
+const VARIANTS = [
+  { key: "A", name: "Bar + Telemetry Deck" },
+  { key: "B", name: "Multi-Monitor Side-Rail Cockpit" },
+  { key: "C", name: "Visual Grammar & Transitions" },
+  { key: "D", name: "Split-Pane vs. Scrollable Ribbon" },
+];
+
+const state = {
+  variant: new URLSearchParams(location.search).get("variant")?.toUpperCase() || "A",
+  ws: 1,
+  focused: "editor",
+  deckOpen: false,
+  modal: null, // "launcher" | "power" | "toast" | null
+  // Variant C controls
+  ground: "dots", // "none" | "dots" | "grid"
+  blur: false,
+  borderW: 1,
+  ticks: true,
+  urgentPane: false,
+  rezCount: 0,
+  // Variant D controls
+  layoutMode: "split", // "split" | "ribbon"
+  dWindows: [
+    { id: "w1", title: "nvim — crates/grid-compositor/src/drm.rs", tag: "EDITOR", body: "fn queue_frame(&mut self, output: OutputId) -> Result<(), DrmError> {\n    if self.damage.is_empty() {\n        return Ok(()); // 0 KMS commits at idle\n    }\n    self.drm.queue_frame(output, &self.damage)?;\n    Ok(())\n}" },
+    { id: "w2", title: "foot — /home/jonas/repos/grid-wm", tag: "TERMINAL", body: "$ cargo test --workspace\nrunning 42 tests ... ok\n$ gridctl query outputs\nDP-1   2560x1440@144Hz  scale=1.25  vrr=off\nHDMI-1 1920x1080@60Hz   scale=1.00  vrr=off" },
+    { id: "w3", title: "docs — wayland-protocols / wlr-layer-shell", tag: "BROWSER", body: "wl_surface.damage_buffer(x, y, width, height)\n\nOnly changed rectangles are submitted to the compositor.\nHUD idle wakeup budget: 0 timers armed." },
+    { id: "w4", title: "foot — radeontop / powertop", tag: "MONITOR", body: "GPU Busy: 0.00%  |  VRAM: 184 MiB\ngrid-hud partial tick: 0.073 ms p50 (9.3% damage)\nIdle wakeups/sec: 0" },
+  ],
+  dFocused: "w1",
+};
+
+if (!VARIANTS.some(v => v.key === state.variant)) state.variant = "A";
+
+function sparklineSVG(values, color = "#aacfd1", w = 72, h = 18) {
+  const step = w / (values.length - 1);
+  const pts = values.map((v, i) => `${(i * step).toFixed(1)},${(h - (v / 100) * (h - 2) - 1).toFixed(1)}`).join(" ");
+  return `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="vertical-align:middle"><polyline fill="none" stroke="${color}" stroke-width="1.4" points="${pts}"/></svg>`;
+}
+
+function segBar(pct, hot = false) {
+  const on = Math.round((pct / 100) * 10);
+  return `<span class="seg-bar">${Array.from({ length: 10 }, (_, i) => `<span class="seg ${i < on ? "on" : ""} ${hot ? "hot" : ""}"></span>`).join("")}</span>`;
+}
+
+function setVariant(key) {
+  state.variant = key;
+  const url = new URL(location.href);
+  url.searchParams.set("variant", key);
+  history.replaceState(null, "", url);
+  render();
+}
+
+function cycle(dir) {
+  const idx = VARIANTS.findIndex(v => v.key === state.variant);
+  const next = VARIANTS[(idx + dir + VARIANTS.length) % VARIANTS.length];
+  setVariant(next.key);
+}
+
+function renderVariantA() {
+  const deck = state.deckOpen ? `
+    <div class="deck-overlay">
+      <div class="deck-card">
+        <h4><span>CPU // AMD RYZEN</span><span class="bright">18%</span></h4>
+        ${sparklineSVG([14,18,16,22,19,17,24,20,18,16,18], "#aacfd1", 220, 42)}
+        <div class="dim" style="margin-top:6px">3.8 GHz · 47°C · 0 idle GPU wakeups</div>
+      </div>
+      <div class="deck-card">
+        <h4><span>MEMORY</span><span class="bright">38%</span></h4>
+        <div style="margin:8px 0">12.2 / 32.0 GiB ${segBar(38)}</div>
+        <div class="dim">Swap: 0.0 GiB · grid-hud: 14 MiB RSS</div>
+      </div>
+      <div class="deck-card">
+        <h4><span>NETWORK // ENP5S0</span><span class="bright">UP</span></h4>
+        ${sparklineSVG([5,12,8,34,22,10,6,9,14,11,8], "#aacfd1", 220, 42)}
+        <div class="dim" style="margin-top:6px">RX 1.4 MB/s · TX 180 KB/s · netlink events</div>
+      </div>
+      <div class="deck-card" style="border-color: var(--amber-dim)">
+        <h4 style="color:var(--amber);border-color:var(--amber-dim)"><span>SESSION // POWER</span><span>ISOLATED</span></h4>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">
+          <button class="btn amber-btn" onclick="openModal('power')">Power Menu</button>
+          <button class="btn" onclick="openModal('launcher')">Launcher</button>
+          <button class="btn" onclick="toggleDeck()">Hide Deck [D]</button>
+        </div>
+        <div class="dim" style="margin-top:8px">Telemetry pauses automatically when hidden.</div>
+      </div>
+    </div>` : "";
+
+  return `
+    <div style="display:flex;flex-direction:column;height:100vh">
+      <div class="top-bar">
+        <div class="ws-strip">
+          <span class="hud-font bright" style="margin-right:8px;border-left:2px solid var(--cyan);padding-left:6px">GRID //</span>
+          ${[1,2,3,4].map(n => `<span class="ws-pill ${state.ws===n?'active':''}" onclick="setWs(${n})">0${n}</span>`).join("")}
+          <span class="dim" style="margin-left:10px">DP-1 · 93% viewport</span>
+        </div>
+        <div class="bar-metrics">
+          <span>CPU 18% ${sparklineSVG([12,18,16,20,18,17,19,18])}</span>
+          <span>MEM 38% ${segBar(38)}</span>
+          <span class="dim">NET 1.4M</span>
+          <span class="bright">12:45</span>
+          <button class="btn ${state.deckOpen?'active':''}" onclick="toggleDeck()">Deck [D]</button>
+          <button class="btn" onclick="openModal('launcher')">Launch</button>
+          <button class="btn amber-btn" onclick="openModal('power')">PWR</button>
+        </div>
+      </div>
+      ${deck}
+      <div style="flex:1;display:grid;grid-template-columns:1.35fr 1fr;gap:8px;padding:8px;padding-bottom:62px;min-height:0">
+        <div class="pane ticks ${state.focused==='editor'?'focused':''}" onclick="focusPane('editor')">
+          <div class="pane-head"><span class="hud-font">EDITOR // crates/grid-compositor/src/drm.rs</span><span class="dim">WS 0${state.ws}</span></div>
+          <pre class="pane-body">pub enum OutputRedrawState {
+    Idle,
+    Queued,
+    WaitingForVBlank,
+    WaitingForEstimatedVBlank,
+}
+
+impl DrmOutput {
+    pub fn on_damage(&mut self, damage: &[Rect]) {
+        if damage.is_empty() {
+            return; // Zero KMS commits when idle
+        }
+        self.pending_damage.extend_from_slice(damage);
+        self.request_redraw();
+    }
+}</pre>
+        </div>
+        <div style="display:grid;grid-template-rows:1.1fr 1fr;gap:8px;min-height:0">
+          <div class="pane ticks ${state.focused==='term'?'focused':''}" onclick="focusPane('term')">
+            <div class="pane-head"><span class="hud-font">FOOT // /home/jonas/repos/grid-wm</span><span class="dim">OSC-7</span></div>
+            <pre class="pane-body">$ git status -sb
+## main...origin/main
+$ gridctl query outputs
+DP-1   2560x1440@144Hz  scale=1.25  vrr=off
+HDMI-1 1920x1080@60Hz   scale=1.00  vrr=off
+$ <span class="bright">_</span></pre>
+          </div>
+          <div class="pane ticks ${state.focused==='docs'?'focused':''}" onclick="focusPane('docs')">
+            <div class="pane-head"><span class="hud-font">DOCS // grid-wm/docs/architecture.md</span><span class="dim">≤80 lines</span></div>
+            <div class="pane-body">
+              <div class="bright">Variant A — Slim Perimeter Bar + On-Demand Deck</div>
+              <p style="margin-top:6px">• Leaves <b>~93%</b> of the monitor for real apps.</p>
+              <p>• Press <b>D</b> (or click <b>Deck</b>) for the full eDEX-UI telemetry panel; timers disarm immediately when hidden.</p>
+              <p>• Click panes to test cyan chamfered focus borders.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderVariantB() {
+  return `
+    <div class="cockpit">
+      <aside class="side-rail">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-left:2px solid var(--cyan);padding-left:8px">
+          <span class="hud-font bright" style="font-size:14px">GRID-WM</span>
+          <span class="bright">12:45</span>
+        </div>
+        <div class="rail-block">
+          <div class="rail-title"><span>WORKSPACES</span><span>DP-1</span></div>
+          <div class="ws-strip">${[1,2,3,4].map(n => `<span class="ws-pill ${state.ws===n?'active':''}" onclick="setWs(${n})">0${n}</span>`).join("")}</div>
+        </div>
+        <div class="rail-block">
+          <div class="rail-title"><span>CPU LOAD</span><span class="bright">18%</span></div>
+          ${sparklineSVG([12,15,21,18,16,24,19,17,18,16,18], "#aacfd1", 182, 34)}
+          <div class="dim" style="margin-top:4px;font-size:10.5px">47°C · 0.07 ms HUD tick</div>
+        </div>
+        <div class="rail-block">
+          <div class="rail-title"><span>MEMORY</span><span class="bright">38%</span></div>
+          <div>${segBar(38)} <span class="dim" style="margin-left:4px">12.2G</span></div>
+        </div>
+        <div class="rail-block">
+          <div class="rail-title"><span>NET // ENP5S0</span><span>1.4M</span></div>
+          ${sparklineSVG([6,10,8,26,18,12,9,11,14,10,8], "#aacfd1", 182, 26)}
+        </div>
+        <div class="rail-block">
+          <div class="rail-title"><span>TOP PROCS</span><span>CPU</span></div>
+          <div style="font-size:10.5px;line-height:1.6">
+            <div>rustc-analyzer <span style="float:right">9.2%</span></div>
+            <div>grid-compositor <span style="float:right">0.4%</span></div>
+            <div>grid-hud <span style="float:right">0.1%</span></div>
+          </div>
+        </div>
+        <div class="rail-block" style="margin-top:auto;border-color:var(--amber-dim);margin-bottom:54px">
+          <div class="rail-title" style="color:var(--amber)"><span>POWER / LOCK</span><span>SAFE</span></div>
+          <div style="display:flex;gap:6px">
+            <button class="btn amber-btn" style="flex:1" onclick="openModal('power')">Power</button>
+            <button class="btn" style="flex:1" onclick="openModal('launcher')">Apps</button>
+          </div>
+        </div>
+      </aside>
+      <main style="display:grid;grid-template-columns:1.45fr 1fr;gap:8px;padding:8px;padding-bottom:62px;min-height:0">
+        <div class="pane ticks ${state.focused==='editor'?'focused':''}" onclick="focusPane('editor')">
+          <div class="pane-head"><span class="hud-font">MONITOR 1 (DP-1) // EDITOR</span><span class="dim">2560×1440 @ 144Hz</span></div>
+          <pre class="pane-body">// Variant B — Multi-Monitor Framed Cockpit
+// Persistent 224px telemetry side rail (optional in KDL
+// for ultrawide or secondary monitors).
+
+// Pros: unmistakable eDEX-UI / Tron workstation presence
+//       at all times; isolated amber power block.
+// Cons: ~12% horizontal viewport cost on single 1080p
+//       screens (negligible on 2560px+ or 2nd monitor).</pre>
+        </div>
+        <div style="display:grid;grid-template-rows:1fr 1fr;gap:8px;min-height:0">
+          <div class="pane ticks ${state.focused==='term'?'focused':''}" onclick="focusPane('term')">
+            <div class="pane-head"><span class="hud-font">MONITOR 1 // FOOT TERMINAL</span><span class="dim">WS 0${state.ws}</span></div>
+            <pre class="pane-body">$ gridctl query state
+compositor: grid-wm 0.1.0 (drm/kms)
+hud:        single-process (0 idle wakeups)
+ipc:        protobuf over unix socket</pre>
+          </div>
+          <div class="pane ticks ${state.focused==='mon2'?'focused':''}" onclick="focusPane('mon2')">
+            <div class="pane-head"><span class="hud-font">MONITOR 2 (HDMI-1) // REFERENCE</span><span class="dim">0 KMS commits when idle</span></div>
+            <div class="pane-body">Independent per-output redraw state machine: when this monitor is static, it performs <b>0 KMS commits/sec</b> even while Monitor 1 animates at 144 Hz.</div>
+          </div>
+        </div>
+      </main>
+    </div>`;
+}
+
+function renderVariantC() {
+  return `
+    <div style="display:flex;flex-direction:column;height:100vh">
+      <div class="top-bar">
+        <span class="hud-font bright">VARIANT C // VISUAL GRAMMAR & TRANSITION WORKBENCH</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn ${state.ground==='none'?'active':''}" onclick="setGround('none')">Ground: Solid</button>
+          <button class="btn ${state.ground==='dots'?'active':''}" onclick="setGround('dots')">Ground: Dot-Matrix</button>
+          <button class="btn ${state.ground==='grid'?'active':''}" onclick="setGround('grid')">Ground: Tron Grid</button>
+          <button class="btn ${state.blur?'active':''}" onclick="toggleBlur()">Overlay Blur: ${state.blur?'ON':'OFF'}</button>
+          <button class="btn ${state.borderW===2?'active':''}" onclick="toggleBorder()">Border: ${state.borderW}px</button>
+          <button class="btn ${state.ticks?'active':''}" onclick="toggleTicks()">Ticks: ${state.ticks?'ON':'OFF'}</button>
+          <button class="btn amber-btn ${state.urgentPane?'active':''}" onclick="toggleUrgent()">Amber Alert</button>
+          <button class="btn" onclick="triggerRez()">Trigger ≤200ms Rez</button>
+        </div>
+      </div>
+      <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:14px;padding:18px;padding-bottom:68px;min-height:0">
+        <div class="pane ${state.ticks?'ticks':''} focused ${state.rezCount>0?'rez-in':''}" id="rezPane1">
+          <div class="pane-head"><span class="hud-font">ACTIVE FOCUS // ICE-CYAN (#AACFD1)</span><span>12.4:1 WCAG AAA</span></div>
+          <div class="pane-body">
+            <div class="bright">Anti-greeble framing + optional decorative ground</div>
+            <p style="margin-top:8px">Toggle the top bar buttons to compare:</p>
+            <p style="margin-top:6px">• <b>Ground:</b> Solid obsidian (#05080d) vs. eDEX dot-matrix vs. subtle Tron wireframe grid (all static — 0 idle GPU cost).</p>
+            <p>• <b>Overlay Blur:</b> Opt-in backdrop blur behind floating overlays (click <b>Preview Toast / Launcher</b> below).</p>
+            <p>• <b>Finite Rez:</b> Click <b>Trigger ≤200ms Rez</b> to test the finite event-triggered open transition.</p>
+            <div style="margin-top:12px;display:flex;gap:8px">
+              <button class="btn" onclick="openModal('launcher')">Preview Launcher Overlay</button>
+              <button class="btn amber-btn" onclick="openModal('power')">Preview Amber Power Overlay</button>
+            </div>
+          </div>
+        </div>
+        <div class="pane ${state.ticks?'ticks':''} ${state.urgentPane?'urgent':''} ${state.rezCount>0?'rez-in':''}" id="rezPane2">
+          <div class="pane-head"><span class="hud-font">${state.urgentPane?'URGENT / ALERT // AMBER (#FF9F1C)':'INACTIVE PANE // HAIRLINE DIM'}</span><span>${state.urgentPane?'ATTENTION':'IDLE'}</span></div>
+          <div class="pane-body">
+            <pre>config.kdl preview:
+
+theme {
+    ground "${state.ground}"
+    border-width ${state.borderW}
+    corner-ticks ${state.ticks}
+    overlay-blur ${state.blur}
+    animations true // finite <=200ms only
+}</pre>
+          </div>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderVariantD() {
+  const isSplit = state.layoutMode === "split";
+  const content = isSplit
+    ? `<div style="flex:1;display:grid;grid-template-columns:1.25fr 1fr;gap:8px;padding:10px;padding-bottom:64px;min-height:0">
+        <div class="pane ticks ${state.dFocused==='w1'?'focused':''}" onclick="focusD('w1')">
+          <div class="pane-head"><span class="hud-font">${state.dWindows[0].tag} // ${state.dWindows[0].title}</span><span class="dim">MASTER</span></div>
+          <pre class="pane-body">${state.dWindows[0].body}</pre>
+        </div>
+        <div style="display:grid;grid-template-rows:repeat(${state.dWindows.length-1}, 1fr);gap:8px;min-height:0">
+          ${state.dWindows.slice(1).map(w => `
+            <div class="pane ticks ${state.dFocused===w.id?'focused':''}" onclick="focusD('${w.id}')">
+              <div class="pane-head"><span class="hud-font">${w.tag} // ${w.title}</span></div>
+              <pre class="pane-body">${w.body}</pre>
+            </div>`).join("")}
+        </div>
+      </div>`
+    : `<div class="ribbon-track" id="ribbonTrack">
+        ${state.dWindows.map(w => `
+          <div class="pane ticks ribbon-col ${state.dFocused===w.id?'focused':''}" onclick="focusD('${w.id}')">
+            <div class="pane-head"><span class="hud-font">${w.tag} // ${w.title}</span><span class="dim">COLUMN</span></div>
+            <pre class="pane-body">${w.body}</pre>
+          </div>`).join("")}
+      </div>`;
+
+  return `
+    <div style="display:flex;flex-direction:column;height:100vh">
+      <div class="top-bar">
+        <div style="display:flex;align-items:center;gap:10px">
+          <span class="hud-font bright">VARIANT D // SPATIAL MODEL COMPARISON</span>
+          <button class="btn ${isSplit?'active':''}" onclick="setLayoutMode('split')">Nested Split-Pane (BSP)</button>
+          <button class="btn ${!isSplit?'active':''}" onclick="setLayoutMode('ribbon')">Scrollable Grid Ribbon (niri-style)</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px">
+          <span class="dim">${state.dWindows.length} windows open</span>
+          <button class="btn" onclick="addDWindow()">+ Spawn Window</button>
+          <button class="btn amber-btn" onclick="popDWindow()">- Close Last</button>
+        </div>
+      </div>
+      ${content}
+    </div>`;
+}
+
+function renderModal() {
+  if (!state.modal) return "";
+  if (state.modal === "launcher") {
+    return `<div class="modal-backdrop" onclick="closeModal()">
+      <div class="modal-box chamfer" onclick="event.stopPropagation()">
+        <div class="hud-font bright" style="margin-bottom:8px;display:flex;justify-content:space-between">
+          <span>GRID-LAUNCHER // COMMAND PALETTE</span><span class="dim">0 W WHEN CLOSED</span>
+        </div>
+        <input autofocus placeholder="Type app, command, or workspace..." style="width:100%;background:#05080d;border:1px solid var(--cyan);color:var(--cyan-bright);padding:7px 9px;font-family:var(--font-mono);outline:none" />
+        <div style="margin-top:10px;line-height:1.9">
+          <div style="background:rgba(170,207,209,0.12);padding:2px 8px" class="bright">▸ foot — Terminal (grid-theme)</div>
+          <div style="padding:2px 8px" class="dim">  grid-control — Audio / Network / Displays</div>
+          <div style="padding:2px 8px" class="dim">  gridctl reload — Hot-reload config.kdl</div>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (state.modal === "power") {
+    return `<div class="modal-backdrop" onclick="closeModal()">
+      <div class="modal-box amber-modal chamfer" onclick="event.stopPropagation()">
+        <div class="hud-font amber" style="margin-bottom:10px">GRID-POWER // ISOLATED SESSION CONTROLS</div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+          <button class="btn amber-btn" onclick="closeModal()">Lock</button>
+          <button class="btn amber-btn" onclick="closeModal()">Suspend</button>
+          <button class="btn amber-btn" onclick="closeModal()">Reboot</button>
+          <button class="btn amber-btn" onclick="closeModal()">Poweroff</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  return "";
+}
+
+function render() {
+  document.body.className = `ground-${state.ground}`;
+  document.documentElement.style.setProperty("--blur-px", state.blur ? "10px" : "0px");
+  document.documentElement.style.setProperty("--border-w", `${state.borderW}px`);
+
+  const cur = VARIANTS.find(v => v.key === state.variant);
+  document.getElementById("variantLabel").textContent = `${cur.key} (${cur.name})`;
+
+  let html = "";
+  if (state.variant === "A") html = renderVariantA();
+  else if (state.variant === "B") html = renderVariantB();
+  else if (state.variant === "C") html = renderVariantC();
+  else html = renderVariantD();
+
+  document.getElementById("app").innerHTML = html + renderModal();
+}
+
+window.setWs = n => { state.ws = n; render(); };
+window.focusPane = id => { state.focused = id; render(); };
+window.toggleDeck = () => { state.deckOpen = !state.deckOpen; render(); };
+window.openModal = m => { state.modal = m; render(); };
+window.closeModal = () => { state.modal = null; render(); };
+window.setGround = g => { state.ground = g; render(); };
+window.toggleBlur = () => { state.blur = !state.blur; render(); };
+window.toggleBorder = () => { state.borderW = state.borderW === 1 ? 2 : 1; render(); };
+window.toggleTicks = () => { state.ticks = !state.ticks; render(); };
+window.toggleUrgent = () => { state.urgentPane = !state.urgentPane; render(); };
+window.triggerRez = () => { state.rezCount++; render(); };
+window.setLayoutMode = m => { state.layoutMode = m; render(); };
+window.focusD = id => { state.dFocused = id; render(); };
+window.addDWindow = () => {
+  const n = state.dWindows.length + 1;
+  state.dWindows.push({ id: `w${n}`, title: `foot — session #${n}`, tag: "WINDOW", body: `Window #${n} spawned.\n\nNotice how Split-Pane shrinks existing panes while\nScrollable Grid Ribbon keeps every column full-width.` });
+  state.dFocused = `w${n}`;
+  render();
+  const track = document.getElementById("ribbonTrack");
+  if (track) track.scrollLeft = track.scrollWidth;
+};
+window.popDWindow = () => {
+  if (state.dWindows.length > 2) {
+    state.dWindows.pop();
+    state.dFocused = state.dWindows[state.dWindows.length - 1].id;
+    render();
+  }
+};
+
+document.getElementById("prevBtn").onclick = () => cycle(-1);
+document.getElementById("nextBtn").onclick = () => cycle(1);
+window.addEventListener("keydown", e => {
+  if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) {
+    if (e.key === "Escape") closeModal();
+    return;
+  }
+  if (e.key === "ArrowLeft") cycle(-1);
+  else if (e.key === "ArrowRight") cycle(1);
+  else if (e.key === "d" || e.key === "D") { if (state.variant === "A") toggleDeck(); }
+  else if (e.key === "Escape") closeModal();
+});
+
+render();
+</script>
+</body>
+</html>
