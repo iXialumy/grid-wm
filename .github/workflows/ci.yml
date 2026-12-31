@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Check workspace members
+        id: ws
+        run: |
+          if cargo metadata --no-deps --format-version 1 | grep -q '"workspace_members":\[[^]]'; then
+            echo "has_members=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_members=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Format check
+        if: steps.ws.outputs.has_members == 'true'
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        if: steps.ws.outputs.has_members == 'true'
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test
+        if: steps.ws.outputs.has_members == 'true'
+        run: cargo test --workspace
+
+  deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check workspace members
+        id: ws
+        run: |
+          if cargo metadata --no-deps --format-version 1 | grep -q '"workspace_members":\[[^]]'; then
+            echo "has_members=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_members=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: cargo-deny
+        if: steps.ws.outputs.has_members == 'true'
+        uses: EmbarkStudios/cargo-deny-action@v2

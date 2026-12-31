@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Skip Cargo checks until the workspace has at least one member crate.
+if ! cargo metadata --no-deps --format-version 1 2>/dev/null | grep -q '"workspace_members":\[[^]]'; then
+  exit 0
+fi
+
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
